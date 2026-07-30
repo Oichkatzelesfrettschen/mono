@@ -310,6 +310,9 @@ public class Tests
 	public static extern int mono_test_cominterop_ccw_invoke ([MarshalAs (UnmanagedType.Interface)] IOtherTest itest);
 
 	[DllImport("libtest")]
+	public static extern int mono_test_cominterop_ccw_string_array ([MarshalAs (UnmanagedType.Interface)] IOtherTest itest);
+
+	[DllImport("libtest")]
 	public static extern int mono_test_cominterop_ccw_queryinterface_foreign_thread ([MarshalAs (UnmanagedType.Interface)] ITest itest);
 
 	[DllImport ("libtest")]
@@ -733,6 +736,9 @@ public class Tests
 
 			if (mono_test_cominterop_ccw_invoke (otherTest) != 0)
 				return 211;
+
+			if (mono_test_cominterop_ccw_string_array (otherTest) != 0)
+				return 215;
 
 			if (Marshal.GetIDispatchForObject(test) == IntPtr.Zero)
 				return 212;
@@ -1754,6 +1760,9 @@ public class Tests
 		string lpstrref ([MarshalAs (UnmanagedType.LPStr)] ref string str);
 		[return: MarshalAs (UnmanagedType.LPArray, ArraySubType=UnmanagedType.LPStr)]
 		string[] lparrayref ([MarshalAs (UnmanagedType.LPArray, ArraySubType=UnmanagedType.LPStr, SizeConst=2)] ref string[] array);
+		/* CCW Automation string[] input (no MarshalAs): VT_ARRAY vs VT_ARRAY|VT_BSTR */
+		[PreserveSig ()]
+		int string_array_in (string consolePath, string[] args);
 		[PreserveSig ()]
 		int pressig (short x, out uint y);
 		[ComVisible (false)]
@@ -1827,6 +1836,48 @@ public class Tests
 		{
 			array = new string[] { String.Concat ("@", array[0]), String.Concat ("#", array[1]) };
 			return new string[] { "ret", "val" };
+		}
+
+		/*
+		 * Fingerprint for native IDispatch tests of VARIANT→string[] coercion.
+		 * 0: two elements "a","b" with null console path
+		 * 1: two elements null BSTR + empty BSTR, empty console path
+		 * 2: zero-length array, null console path
+		 * 3: five elements, console "ok"
+		 * negative: validation failure
+		 */
+		[PreserveSig ()]
+		public int string_array_in (string consolePath, string[] args)
+		{
+			if (args == null)
+				return -1;
+			if (args.GetType () != typeof (string[]))
+				return -2;
+			if (args.Rank != 1)
+				return -3;
+
+			if (args.Length == 0) {
+				if (consolePath != null)
+					return -10;
+				return 2;
+			}
+
+			if (args.Length == 2 && args[0] == "a" && args[1] == "b" && consolePath == null)
+				return 0;
+
+			if (args.Length == 2 && args[0] == null && args[1] == "" &&
+			    consolePath != null && consolePath.Length == 0)
+				return 1;
+
+			if (args.Length == 5 && consolePath == "ok") {
+				for (int i = 0; i < 5; i++) {
+					if (args[i] == null || args[i].Length == 0)
+						return -30 - i;
+				}
+				return 3;
+			}
+
+			return -99;
 		}
 
 		[PreserveSig ()]

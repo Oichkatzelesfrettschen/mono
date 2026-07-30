@@ -4907,6 +4907,29 @@ mono_marshal_safearray_to_array_impl (gpointer safearray, MonoClass *aclass, gin
 
 	guint32 i, d, dim = mono_marshal_safearray_get_dim (safearray);
 
+	/*
+	 * VARIANT.vt may carry only VT_ARRAY with no element-type bits. After
+	 * the array flag is stripped the element type arrives here as VT_EMPTY.
+	 * Microsoft CLR derives the element VARTYPE from the SAFEARRAY
+	 * descriptor (SafeArrayGetVartype / FADF_*). Accept the same packing
+	 * instead of rejecting it as an unsupported element type.
+	 */
+#ifdef HOST_WIN32
+	{
+		VARTYPE actual_vt = VT_EMPTY;
+		if (FAILED (SafeArrayGetVartype ((SAFEARRAY *)safearray, &actual_vt))) {
+			mono_error_set_generic_error (error, "System.Runtime.InteropServices", "SafeArrayTypeMismatchException", "Specified array was not of the expected type.");
+			return NULL_HANDLE_ARRAY;
+		}
+		if (vt == VT_EMPTY)
+			vt = (gint32)actual_vt;
+		else if (vt != (gint32)actual_vt) {
+			mono_error_set_generic_error (error, "System.Runtime.InteropServices", "SafeArrayTypeMismatchException", "Specified array was not of the expected type.");
+			return NULL_HANDLE_ARRAY;
+		}
+	}
+#endif
+
 	if (aclass == mono_defaults.array_class)
 	{
 		MonoClass* klass;
@@ -4959,15 +4982,6 @@ mono_marshal_safearray_to_array_impl (gpointer safearray, MonoClass *aclass, gin
 		mono_error_set_generic_error (error, "System.Runtime.InteropServices", "SafeArrayRankMismatchException", "Specified array was not of the expected rank.");
 		return NULL_HANDLE_ARRAY;
 	}
-
-#ifdef HOST_WIN32
-	VARTYPE actual_vt;
-	if (FAILED( SafeArrayGetVartype (safearray, &actual_vt)) || vt != actual_vt)
-	{
-		mono_error_set_generic_error (error, "System.Runtime.InteropServices", "SafeArrayTypeMismatchException", "Specified array was not of the expected type.");
-		return NULL_HANDLE_ARRAY;
-	}
-#endif
 
 	sizes = (uintptr_t*)g_malloc (dim * (sizeof (*sizes) + sizeof (*bounds) + sizeof (*idx)));
 	bounds = (intptr_t*)(sizes + dim);

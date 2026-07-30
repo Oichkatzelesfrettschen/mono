@@ -9282,6 +9282,259 @@ mono_test_cominterop_ccw_invoke (IDispatch *pDisp)
 	return 0;
 }
 
+/*
+ * IDispatch VARIANT→string[] coercion contract:
+ *   - VT_ARRAY only (no element bits) + BSTR SAFEARRAY must succeed (host-exact)
+ *   - VT_ARRAY|VT_BSTR must still succeed
+ *   - null BSTR / empty BSTR elements, empty array, nonzero lower bound
+ *   - reject when SAFEARRAY element type cannot be used for string[]
+ *
+ * Managed method: IOtherTest.string_array_in(string, string[])
+ * DISPPARAMS.rgvarg is reverse order (args first, console path second).
+ */
+LIBTEST_API int STDCALL
+mono_test_cominterop_ccw_string_array (IDispatch *pDisp)
+{
+#ifdef WIN32
+	static const gunichar2 string_array_in[] = {
+		's','t','r','i','n','g','_','a','r','r','a','y','_','i','n',0
+	};
+	static const gunichar2 a_str[] = { 'a',0 };
+	static const gunichar2 b_str[] = { 'b',0 };
+	static const gunichar2 ok_str[] = { 'o','k',0 };
+	static const gunichar2 e0[] = { 'z','e','r','o',0 };
+	static const gunichar2 e1[] = { 'o','n','e',0 };
+	static const gunichar2 e2[] = { 't','w','o',0 };
+	static const gunichar2 e3[] = { 't','h','r','e','e',0 };
+	static const gunichar2 e4[] = { 'f','o','u','r',0 };
+	const gunichar2 *name;
+	VARIANT args[2], res;
+	DISPPARAMS dp;
+	gint32 dispid;
+	SAFEARRAYBOUND bnd;
+	SAFEARRAY *sa;
+	BSTR bstr;
+	LONG idx;
+	HRESULT hr;
+	LONG i4val;
+
+	name = string_array_in;
+	if (pDisp->lpVtbl->GetIDsOfNames (pDisp, &IID_IMonoNULL, (void*)&name, 1, 0x00000800, (void*)&dispid) != S_OK)
+		return 1;
+
+	dp.rgvarg = args;
+	dp.rgdispidNamedArgs = NULL;
+	dp.cArgs = 2;
+	dp.cNamedArgs = 0;
+	memset (&res, 0, sizeof (res));
+
+	/* --- Case A: host-exact VT_ARRAY only + BSTR SAFEARRAY, null console --- */
+	bnd.lLbound = 0;
+	bnd.cElements = 2;
+	sa = SafeArrayCreate (VT_BSTR, 1, &bnd);
+	if (!sa)
+		return 2;
+	idx = 0;
+	bstr = SysAllocString (a_str);
+	SafeArrayPutElement (sa, &idx, bstr);
+	SysFreeString (bstr);
+	idx = 1;
+	bstr = SysAllocString (b_str);
+	SafeArrayPutElement (sa, &idx, bstr);
+	SysFreeString (bstr);
+
+	args[0].vt = VT_ARRAY; /* no element type bits */
+	args[0].byref = sa;
+	args[1].vt = VT_BSTR;
+	args[1].bstrVal = NULL;
+	hr = pDisp->lpVtbl->Invoke (pDisp, dispid, &IID_IMonoNULL, 0x00000800, DISPATCH_METHOD, &dp, &res, NULL, NULL);
+	if (hr != S_OK) {
+		SafeArrayDestroy (sa);
+		return 10;
+	}
+	if (res.vt != VT_I4 || res.lVal != 0) {
+		SafeArrayDestroy (sa);
+		return 11;
+	}
+	SafeArrayDestroy (sa);
+	memset (&res, 0, sizeof (res));
+
+	/* --- Case B: ordinary VT_ARRAY|VT_BSTR, same payload --- */
+	sa = SafeArrayCreate (VT_BSTR, 1, &bnd);
+	if (!sa)
+		return 20;
+	idx = 0;
+	bstr = SysAllocString (a_str);
+	SafeArrayPutElement (sa, &idx, bstr);
+	SysFreeString (bstr);
+	idx = 1;
+	bstr = SysAllocString (b_str);
+	SafeArrayPutElement (sa, &idx, bstr);
+	SysFreeString (bstr);
+
+	args[0].vt = VT_ARRAY | VT_BSTR;
+	args[0].byref = sa;
+	args[1].vt = VT_BSTR;
+	args[1].bstrVal = NULL;
+	hr = pDisp->lpVtbl->Invoke (pDisp, dispid, &IID_IMonoNULL, 0x00000800, DISPATCH_METHOD, &dp, &res, NULL, NULL);
+	if (hr != S_OK) {
+		SafeArrayDestroy (sa);
+		return 21;
+	}
+	if (res.vt != VT_I4 || res.lVal != 0) {
+		SafeArrayDestroy (sa);
+		return 22;
+	}
+	SafeArrayDestroy (sa);
+	memset (&res, 0, sizeof (res));
+
+	/* --- null BSTR + empty BSTR elements; empty BSTR console; VT_ARRAY only --- */
+	sa = SafeArrayCreate (VT_BSTR, 1, &bnd);
+	if (!sa)
+		return 30;
+	idx = 0;
+	bstr = NULL;
+	SafeArrayPutElement (sa, &idx, bstr);
+	idx = 1;
+	bstr = SysAllocStringLen (NULL, 0); /* empty BSTR */
+	SafeArrayPutElement (sa, &idx, bstr);
+	SysFreeString (bstr);
+
+	args[0].vt = VT_ARRAY;
+	args[0].byref = sa;
+	args[1].vt = VT_BSTR;
+	args[1].bstrVal = SysAllocStringLen (NULL, 0);
+	hr = pDisp->lpVtbl->Invoke (pDisp, dispid, &IID_IMonoNULL, 0x00000800, DISPATCH_METHOD, &dp, &res, NULL, NULL);
+	if (hr != S_OK) {
+		SysFreeString (args[1].bstrVal);
+		SafeArrayDestroy (sa);
+		return 31;
+	}
+	if (res.vt != VT_I4 || res.lVal != 1) {
+		SysFreeString (args[1].bstrVal);
+		SafeArrayDestroy (sa);
+		return 32;
+	}
+	SysFreeString (args[1].bstrVal);
+	SafeArrayDestroy (sa);
+	memset (&res, 0, sizeof (res));
+
+	/* --- zero-length BSTR SAFEARRAY, VT_ARRAY only --- */
+	bnd.cElements = 0;
+	sa = SafeArrayCreate (VT_BSTR, 1, &bnd);
+	if (!sa)
+		return 40;
+	args[0].vt = VT_ARRAY;
+	args[0].byref = sa;
+	args[1].vt = VT_BSTR;
+	args[1].bstrVal = NULL;
+	hr = pDisp->lpVtbl->Invoke (pDisp, dispid, &IID_IMonoNULL, 0x00000800, DISPATCH_METHOD, &dp, &res, NULL, NULL);
+	if (hr != S_OK) {
+		SafeArrayDestroy (sa);
+		return 41;
+	}
+	if (res.vt != VT_I4 || res.lVal != 2) {
+		SafeArrayDestroy (sa);
+		return 42;
+	}
+	SafeArrayDestroy (sa);
+	memset (&res, 0, sizeof (res));
+
+	/* --- five elements + console "ok", VT_ARRAY only --- */
+	bnd.cElements = 5;
+	sa = SafeArrayCreate (VT_BSTR, 1, &bnd);
+	if (!sa)
+		return 50;
+	{
+		const gunichar2 *elems[5] = { e0, e1, e2, e3, e4 };
+		int i;
+		for (i = 0; i < 5; i++) {
+			idx = i;
+			bstr = SysAllocString (elems[i]);
+			SafeArrayPutElement (sa, &idx, bstr);
+			SysFreeString (bstr);
+		}
+	}
+	args[0].vt = VT_ARRAY;
+	args[0].byref = sa;
+	args[1].vt = VT_BSTR;
+	args[1].bstrVal = SysAllocString (ok_str);
+	hr = pDisp->lpVtbl->Invoke (pDisp, dispid, &IID_IMonoNULL, 0x00000800, DISPATCH_METHOD, &dp, &res, NULL, NULL);
+	if (hr != S_OK) {
+		SysFreeString (args[1].bstrVal);
+		SafeArrayDestroy (sa);
+		return 51;
+	}
+	if (res.vt != VT_I4 || res.lVal != 3) {
+		SysFreeString (args[1].bstrVal);
+		SafeArrayDestroy (sa);
+		return 52;
+	}
+	SysFreeString (args[1].bstrVal);
+	SafeArrayDestroy (sa);
+	memset (&res, 0, sizeof (res));
+
+	/* --- nonzero lower bound BSTR SAFEARRAY, VT_ARRAY only --- */
+	bnd.lLbound = 1;
+	bnd.cElements = 2;
+	sa = SafeArrayCreate (VT_BSTR, 1, &bnd);
+	if (!sa)
+		return 60;
+	idx = 1;
+	bstr = SysAllocString (a_str);
+	SafeArrayPutElement (sa, &idx, bstr);
+	SysFreeString (bstr);
+	idx = 2;
+	bstr = SysAllocString (b_str);
+	SafeArrayPutElement (sa, &idx, bstr);
+	SysFreeString (bstr);
+	args[0].vt = VT_ARRAY;
+	args[0].byref = sa;
+	args[1].vt = VT_BSTR;
+	args[1].bstrVal = NULL;
+	hr = pDisp->lpVtbl->Invoke (pDisp, dispid, &IID_IMonoNULL, 0x00000800, DISPATCH_METHOD, &dp, &res, NULL, NULL);
+	/*
+	 * Nonzero lower bound yields a bounded managed array; assignment to
+	 * string[] (SZARRAY) may fail. Accept S_OK with fingerprint 0 if the
+	 * runtime rewrites bounds, otherwise E_INVALIDARG is the known limit.
+	 */
+	if (hr == S_OK) {
+		if (res.vt != VT_I4 || res.lVal != 0) {
+			SafeArrayDestroy (sa);
+			return 61;
+		}
+	} else if (hr != 0x80070057) {
+		SafeArrayDestroy (sa);
+		return 62;
+	}
+	SafeArrayDestroy (sa);
+	memset (&res, 0, sizeof (res));
+
+	/* --- reject: VT_ARRAY with VT_I4 SAFEARRAY into string[] --- */
+	bnd.lLbound = 0;
+	bnd.cElements = 1;
+	sa = SafeArrayCreate (VT_I4, 1, &bnd);
+	if (!sa)
+		return 70;
+	idx = 0;
+	i4val = 42;
+	SafeArrayPutElement (sa, &idx, &i4val);
+	args[0].vt = VT_ARRAY;
+	args[0].byref = sa;
+	args[1].vt = VT_BSTR;
+	args[1].bstrVal = NULL;
+	hr = pDisp->lpVtbl->Invoke (pDisp, dispid, &IID_IMonoNULL, 0x00000800, DISPATCH_METHOD, &dp, &res, NULL, NULL);
+	SafeArrayDestroy (sa);
+	if (hr == S_OK)
+		return 71; /* must not silently accept int[] as string[] */
+
+	return 0;
+#else
+	(void)pDisp;
+	return 0;
+#endif
+}
+
 typedef struct ccw_qi_shared_data {
 	MonoComObject *pUnk;
 	int i;
