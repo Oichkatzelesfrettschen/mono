@@ -4913,17 +4913,33 @@ mono_marshal_safearray_to_array_impl (gpointer safearray, MonoClass *aclass, gin
 	 * Microsoft CLR derives the element VARTYPE from the SAFEARRAY
 	 * descriptor (SafeArrayGetVartype / FADF_*). Accept the same packing
 	 * instead of rejecting it as an unsupported element type.
+	 *
+	 * When the declared type is nonempty it is never replaced; mismatch
+	 * with the descriptor still fails. Inferred types must be scalar
+	 * (no VT_ARRAY/VT_BYREF/VT_EMPTY/VT_NULL).
 	 */
 #ifdef HOST_WIN32
 	{
 		VARTYPE actual_vt = VT_EMPTY;
-		if (FAILED (SafeArrayGetVartype ((SAFEARRAY *)safearray, &actual_vt))) {
+		HRESULT hr_vt;
+
+		hr_vt = SafeArrayGetVartype ((SAFEARRAY *)safearray, &actual_vt);
+		if (FAILED (hr_vt)) {
 			mono_error_set_generic_error (error, "System.Runtime.InteropServices", "SafeArrayTypeMismatchException", "Specified array was not of the expected type.");
 			return NULL_HANDLE_ARRAY;
 		}
-		if (vt == VT_EMPTY)
+
+		/* Strip composite flags; only the base element VARTYPE is meaningful. */
+		actual_vt = (VARTYPE)(actual_vt & VT_TYPEMASK);
+
+		if (vt == VT_EMPTY) {
+			/* Legacy host packing: adopt descriptor element type. */
+			if (actual_vt == VT_EMPTY || actual_vt == VT_NULL) {
+				mono_error_set_argument (error, "vt", "Unsupported SafeArray element type");
+				return NULL_HANDLE_ARRAY;
+			}
 			vt = (gint32)actual_vt;
-		else if (vt != (gint32)actual_vt) {
+		} else if (vt != (gint32)actual_vt) {
 			mono_error_set_generic_error (error, "System.Runtime.InteropServices", "SafeArrayTypeMismatchException", "Specified array was not of the expected type.");
 			return NULL_HANDLE_ARRAY;
 		}
