@@ -738,7 +738,7 @@ public class Tests
 				return 211;
 
 			if (mono_test_cominterop_ccw_string_array (otherTest) != 0)
-				return 215;
+				return 228;
 
 			if (Marshal.GetIDispatchForObject(test) == IntPtr.Zero)
 				return 212;

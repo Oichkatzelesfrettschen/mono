@@ -9322,11 +9322,17 @@ mono_test_cominterop_ccw_string_array (IDispatch *pDisp)
 	if (pDisp->lpVtbl->GetIDsOfNames (pDisp, &IID_IMonoNULL, (void*)&name, 1, 0x00000800, (void*)&dispid) != S_OK)
 		return 1;
 
+	/* Zero reserved VARIANT words; stack garbage is a flakiness vector. */
+	memset (args, 0, sizeof (args));
+	memset (&res, 0, sizeof (res));
+	VariantInit (&args[0]);
+	VariantInit (&args[1]);
+	VariantInit (&res);
+
 	dp.rgvarg = args;
 	dp.rgdispidNamedArgs = NULL;
 	dp.cArgs = 2;
 	dp.cNamedArgs = 0;
-	memset (&res, 0, sizeof (res));
 
 	/* --- Case A: host-exact VT_ARRAY only + BSTR SAFEARRAY, null console --- */
 	bnd.lLbound = 0;
@@ -9510,7 +9516,7 @@ mono_test_cominterop_ccw_string_array (IDispatch *pDisp)
 	SafeArrayDestroy (sa);
 	memset (&res, 0, sizeof (res));
 
-	/* --- reject: VT_ARRAY with VT_I4 SAFEARRAY into string[] --- */
+	/* --- reject: VT_ARRAY with VT_I4 SAFEARRAY into string[] (adopt path) --- */
 	bnd.lLbound = 0;
 	bnd.cElements = 1;
 	sa = SafeArrayCreate (VT_I4, 1, &bnd);
@@ -9527,6 +9533,28 @@ mono_test_cominterop_ccw_string_array (IDispatch *pDisp)
 	SafeArrayDestroy (sa);
 	if (hr == S_OK)
 		return 71; /* must not silently accept int[] as string[] */
+	memset (&res, 0, sizeof (res));
+	VariantInit (&res);
+
+	/*
+	 * Explicit element-type mismatch: VARIANT claims VT_ARRAY|VT_BSTR but
+	 * SAFEARRAY is VT_I4. Hits the preserved exact-match arm
+	 * (vt != actual_vt) rather than the VT_EMPTY adopt path above.
+	 */
+	sa = SafeArrayCreate (VT_I4, 1, &bnd);
+	if (!sa)
+		return 80;
+	idx = 0;
+	i4val = 42;
+	SafeArrayPutElement (sa, &idx, &i4val);
+	args[0].vt = VT_ARRAY | VT_BSTR;
+	args[0].byref = sa;
+	args[1].vt = VT_BSTR;
+	args[1].bstrVal = NULL;
+	hr = pDisp->lpVtbl->Invoke (pDisp, dispid, &IID_IMonoNULL, 0x00000800, DISPATCH_METHOD, &dp, &res, NULL, NULL);
+	SafeArrayDestroy (sa);
+	if (hr == S_OK)
+		return 81; /* exact-match arm must reject declared BSTR vs actual I4 */
 
 	return 0;
 #else
